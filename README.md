@@ -7,7 +7,7 @@ Designed for intraday scalping and algorithmic integration on Forex majors (EURU
 ![Fair Value Gap Pro Preview](screenshots/fvg_overview.png)
 
 > **Live Backtests, Optimal Session Presets & Support:**
-> For XAUUSD / EURUSD backtest statistics, recommended ATR thresholds per timeframe, ECN spread impact analysis, and community Q&A, visit the dedicated thread on **[Forex-Scalping.com](https://forex-scalping.com/YOUR-THREAD-URL)**.
+> For XAUUSD / EURUSD backtest statistics, recommended ATR thresholds per timeframe, ECN spread impact analysis, and community Q&A, visit the dedicated thread on **[Forex Scalping FVG indicator discussion](https://forex-scalping.com/viewtopic.php?t=20115)**.
 
 ---
 
