@@ -1,0 +1,139 @@
+//@version=6
+indicator("Fair Value Gap (FVG) Pro — CE & Mitigation", shorttitle="FVG Pro", overlay=true, max_boxes_count=500, max_lines_count=500)
+
+// ============================================================================
+// INPUTS
+// ============================================================================
+grpLogic = "Detection & Filter"
+useAtrFilter   = input.bool(true, "Use ATR Size Filter", group=grpLogic)
+atrLen         = input.int(14, "ATR Period", minval=1, group=grpLogic)
+atrMult        = input.float(0.5, "Min Gap (ATR Multiplier)", minval=0.0, step=0.1, group=grpLogic)
+minTicks       = input.int(10, "Min Gap (Ticks, when ATR off)", minval=0, group=grpLogic)
+requireBodyDir = input.bool(true, "Require Impulse Candle Direction", group=grpLogic)
+
+grpMit = "Mitigation & Limits"
+mitMode        = input.string("50% CE", "Mitigation Mode", options=["Wick Touch", "50% CE", "Full Wick", "Full Close"], group=grpMit)
+hideMitigated  = input.bool(false, "Delete Mitigated Zones", group=grpMit)
+maxZones       = input.int(25, "Max Stored Zones", minval=1, maxval=200, group=grpMit)
+extendBars     = input.int(10, "Right Extension (Bars)", minval=0, maxval=100, group=grpMit)
+
+grpVis = "Visuals"
+showCe         = input.bool(true, "Show 50% Consequent Encroachment", group=grpVis)
+colBull        = input.color(color.new(#26a69a, 78), "Bullish FVG", group=grpVis)
+colBear        = input.color(color.new(#ef5350, 78), "Bearish FVG", group=grpVis)
+colMitigated   = input.color(color.new(#787b86, 88), "Mitigated FVG", group=grpVis)
+colCe          = input.color(color.new(#ffffff, 45), "50% CE Line", group=grpVis)
+
+// ============================================================================
+// DATA STRUCTURE
+// ============================================================================
+type FvgZone
+    box   b
+    line  ceLine
+    float top
+    float bottom
+    float ce
+    bool  isBull
+    bool  mitigated
+    int   createdBar
+
+var array<FvgZone> zones = array.new<FvgZone>()
+
+// ============================================================================
+// DETECTION (ZERO-REPAINTING ON BAR CLOSE)
+// ============================================================================
+float atrVal = ta.atr(atrLen)
+float minGap = useAtrFilter ? (atrVal[1] * atrMult) : (minTicks * syminfo.mintick)
+
+bool bullBodyOk = not requireBodyDir or (close[1] > open[1])
+bool bearBodyOk = not requireBodyDir or (close[1] < open[1])
+
+bool bullFvg = barstate.isconfirmed and bar_index >= 2 and (low > high[2]) and bullBodyOk and ((low - high[2]) >= minGap)
+bool bearFvg = barstate.isconfirmed and bar_index >= 2 and (high < low[2]) and bearBodyOk and ((low[2] - high) >= minGap)
+
+// ============================================================================
+// UPDATE & MITIGATION LOOP
+// ============================================================================
+if array.size(zones) > 0
+    for i = array.size(zones) - 1 to 0
+        FvgZone z = array.get(zones, i)
+        if not z.mitigated
+            if bar_index > z.createdBar
+                bool hit = false
+                if z.isBull
+                    hit := switch mitMode
+                        "Wick Touch" => low <= z.top
+                        "50% CE"     => low <= z.ce
+                        "Full Wick"  => low <= z.bottom
+                        "Full Close" => barstate.isconfirmed and close <= z.bottom
+                else
+                    hit := switch mitMode
+                        "Wick Touch" => high >= z.bottom
+                        "50% CE"     => high >= z.ce
+                        "Full Wick"  => high >= z.top
+                        "Full Close" => barstate.isconfirmed and close >= z.top
+
+                if hit
+                    if hideMitigated
+                        box.delete(z.b)
+                        if not na(z.ceLine)
+                            line.delete(z.ceLine)
+                        array.remove(zones, i)
+                        continue
+                    else
+                        z.mitigated := true
+                        box.set_right(z.b, bar_index)
+                        box.set_bgcolor(z.b, colMitigated)
+                        box.set_border_color(z.b, color.new(colMitigated, 50))
+                        if not na(z.ceLine)
+                            line.set_x2(z.ceLine, bar_index)
+                            line.set_color(z.ceLine, color.new(colCe, 75))
+
+            if not z.mitigated
+                box.set_right(z.b, bar_index + extendBars)
+                if not na(z.ceLine)
+                    line.set_x2(z.ceLine, bar_index + extendBars)
+
+// ============================================================================
+// CREATE NEW ZONES
+// ============================================================================
+f_addZone(float topVal, float botVal, bool isBullZone) =>
+    float ceVal = (topVal + botVal) * 0.5
+    color fillCol = isBullZone ? colBull : colBear
+    box newBox = box.new(
+        left=bar_index - 2,
+        top=topVal,
+        right=bar_index + extendBars,
+        bottom=botVal,
+        bgcolor=fillCol,
+        border_color=color.new(fillCol, 35),
+        border_width=1
+    )
+    line newCe = showCe ? line.new(
+        x1=bar_index - 2,
+        y1=ceVal,
+        x2=bar_index + extendBars,
+        y2=ceVal,
+        color=colCe,
+        style=line.style_dotted,
+        width=1
+    ) : na
+    array.push(zones, FvgZone.new(newBox, newCe, topVal, botVal, ceVal, isBullZone, false, bar_index))
+
+    while array.size(zones) > maxZones
+        FvgZone oldest = array.shift(zones)
+        box.delete(oldest.b)
+        if not na(oldest.ceLine)
+            line.delete(oldest.ceLine)
+
+if bullFvg
+    f_addZone(low, high[2], true)
+
+if bearFvg
+    f_addZone(low[2], high, false)
+
+// ============================================================================
+// ALERTS
+// ============================================================================
+alertcondition(bullFvg, title="Bullish FVG Confirmed", message="Bullish Fair Value Gap confirmed on {{ticker}} ({{interval}})")
+alertcondition(bearFvg, title="Bearish FVG Confirmed", message="Bearish Fair Value Gap confirmed on {{ticker}} ({{interval}})")
